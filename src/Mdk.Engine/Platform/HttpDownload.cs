@@ -63,7 +63,7 @@ public static class HttpDownload
 
     private static HostOs CurrentOs() =>
         OperatingSystem.IsWindows() ? HostOs.Windows
-        : OperatingSystem.IsAndroid() ? HostOs.Android
+        : OperatingSystem.IsAndroid() || Ps5.Active ? HostOs.Android
         : OperatingSystem.IsLinux() ? HostOs.Linux
         : OperatingSystem.IsMacOS() ? HostOs.MacOs
         : HostOs.Other;

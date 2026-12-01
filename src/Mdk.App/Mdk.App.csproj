@@ -18,4 +18,12 @@
   <ItemGroup>
     <ProjectReference Include="..\Mdk.Game\Mdk.Game.csproj" />
   </ItemGroup>
+  <!-- The PlayStation 5 title (-p:MdkPs5=true, ps5-work mdk/build.sh): SDL is linked into the
+       title (its "SDL3" imports bound at link time); the GC without a background thread, held
+       to 1 GiB (the console reports no physical memory size; the heap is direct memory). -->
+  <ItemGroup Condition="'$(MdkPs5)' == 'true'">
+    <DirectPInvoke Include="SDL3" />
+    <RuntimeHostConfigurationOption Include="System.GC.Concurrent" Value="false" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="0x40000000" />
+  </ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ public enum Os { Windows, Linux, MacOs, Android }
 public static class OsInfo
 {
     public static Os Current =>
-        OperatingSystem.IsAndroid() ? Os.Android
+        OperatingSystem.IsAndroid() || Ps5.Active ? Os.Android
         : OperatingSystem.IsWindows() ? Os.Windows
         : OperatingSystem.IsMacOS() ? Os.MacOs
         : Os.Linux;

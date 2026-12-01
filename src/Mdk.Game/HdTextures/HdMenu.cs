@@ -1,3 +1,5 @@
+using Mdk.Engine.Platform;
+
 namespace Mdk.Game.HdTextures;
 
 /// <summary>The platform the game runs on, for what it can offer.</summary>
@@ -10,7 +12,7 @@ public enum HdItem { Make }
 /// desktop-only, so Android never makes them; it uses the mod made on a PC (imported with mods/).</summary>
 public static class HdMenu
 {
-    public static Host Current => OperatingSystem.IsAndroid() ? Host.Android : Host.Desktop;
+    public static Host Current => OperatingSystem.IsAndroid() || Ps5.Active ? Host.Android : Host.Desktop;
 
     public static bool CanMake(Host host) => host == Host.Desktop;
 

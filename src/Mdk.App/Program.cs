@@ -82,6 +82,16 @@ using Mdk.Game.Scripts;
 //                           --hd-model=general|anime (Real-ESRGAN x4plus or animevideov3), --hd-scale=2|4
 //   --download-test=URL     download a URL through the OS's HTTP library, print its size and SHA-256 (CI)
 
+// The PS5 title: everything is in the title's folder (Ps5.cs). The base directory is set before
+// anything reads it (the console has no /proc to find the executable by).
+if (Ps5.Active)
+{
+    AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", Ps5.Folder + "/");
+    Environment.SetEnvironmentVariable("HOME", Ps5.Folder);
+    Environment.SetEnvironmentVariable("MDK_DATA_DIR", Ps5.Folder);
+    Environment.SetEnvironmentVariable("MDK_USER_DIR", Ps5.Folder);
+}
+
 const int DefaultLevel = 7;
 // --perf's game seconds before frames are measured.
 const float DefaultWarmup = 2f;
