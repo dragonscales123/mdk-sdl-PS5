@@ -1,5 +1,9 @@
 # MDK in C# and SDL3
 
+> [!NOTE]
+> **This branch (`ps5-port`) adds a PlayStation 5 homebrew build** (title PPSA99216, jailbroken consoles):
+> see [ps5/README.md](ps5/README.md). It is based on MDK SDL 1.2.6 (C#); `main` follows upstream.
+
 ![Status: 1.0](https://img.shields.io/badge/status-1.0-brightgreen)
 ![Progress: about 99%](https://img.shields.io/badge/progress-~99%25-brightgreen)
 [![Release](https://img.shields.io/github/v/release/nemo22/mdk-sdl?include_prereleases)](https://github.com/nemo22/mdk-sdl/releases)

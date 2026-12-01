@@ -6,3 +6,8 @@ shaders/compiled/
 publish/
 # Your own folders of the game data and the 1996 demo (src/Mdk.Formats/LocalPaths.cs)
 mdk_paths.cfg
+
+# PS5 build outputs (ps5/README.md)
+ps5/ps5-dist/
+ps5/symbols/
+ps5/probes/runtime/build/

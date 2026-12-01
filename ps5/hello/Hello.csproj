@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MDK PS5 step E2: a small C# program compiled by NativeAOT for linux-x64
+       (managed side), linked by tools/link-title.sh against the runtime built
+       for the PS5 (nativeaot/build-runtime.sh). build.sh drives both. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>hello</AssemblyName>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The native link is ours (tools/link-title.sh): ILC's link step only
+         records its inputs (capture-link.sh), and nothing is stripped. -->
+    <StripSymbols>false</StripSymbols>
+    <NativeDebugSymbols>true</NativeDebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The PS5 build of the GC: no background GC thread for the first runs,
+         and a heap limit (it also stands in for the physical memory size,
+         which the console does not report). -->
+    <RuntimeHostConfigurationOption Include="System.GC.Concurrent" Value="false" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="0x20000000" />
+  </ItemGroup>
+</Project>

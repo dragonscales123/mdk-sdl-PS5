@@ -1,0 +1,17 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 0ed974f..56c77ed 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -12190,6 +12190,12 @@ static bool VULKAN_INTERNAL_GetDeviceRank(
+      * example of a non-conformant driver that's built by default.
+      * -flibit
+      */
++#ifdef SDL_PLATFORM_PS5
++    /* The PS5's RADV (PS5_Vulkan) reports no conformance version, but it is
++     * the console's only device and has every feature and extension checked
++     * above: rank it. */
++    isConformant = true;
++#endif
+     if (!isConformant) {
+         return 0;
+     }

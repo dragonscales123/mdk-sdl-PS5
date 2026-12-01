@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MDK PS5 step E3: SDL3 on the console from C#, through the same binding
+       as MDK (ppy.SDL3-CS), with every "SDL3" import bound at link time to the
+       PS5 build of SDL (sdl/build-sdl.sh). build.sh drives it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>sdltest</AssemblyName>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StripSymbols>false</StripSymbols>
+    <NativeDebugSymbols>true</NativeDebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ppy.SDL3-CS" Version="2026.722.0" />
+    <!-- Direct calls to SDL's functions, resolved against libSDL3.a by tools/link-title.sh. -->
+    <DirectPInvoke Include="SDL3" />
+    <!-- vkdiag.c, compiled and linked by build.sh. -->
+    <DirectPInvoke Include="mdkdiag" />
+  </ItemGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Concurrent" Value="false" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="0x20000000" />
+  </ItemGroup>
+</Project>

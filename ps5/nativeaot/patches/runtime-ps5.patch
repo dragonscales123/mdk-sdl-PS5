@@ -1,0 +1,334 @@
+diff --git a/src/coreclr/gc/unix/gcenv.unix.cpp b/src/coreclr/gc/unix/gcenv.unix.cpp
+index 59de577..6c75717 100644
+--- a/src/coreclr/gc/unix/gcenv.unix.cpp
++++ b/src/coreclr/gc/unix/gcenv.unix.cpp
+@@ -16,6 +16,19 @@
+ #include "common.h"
+ 
+ #include "gcenv.structs.h"
++
++#ifdef __PROSPERO__
++// PS5: a title's anonymous mappings are charged to a small flexible-memory
++// budget, and even a 1 GiB PROT_NONE reservation is refused (runtime probe).
++// The GC's address space comes from the platform layer instead: reserved
++// ranges, with direct memory committed in 64 KiB units on demand
++// (ps5platform/shm.h), which has the semantics this file wants from mmap:
++// recommitted memory keeps its contents, decommitted memory comes back zero.
++#include <ps5platform/shm.h>
++#define PS5_GC_UNIT ((size_t)64 * 1024)
++static size_t Ps5RoundUnit(size_t size) { return (size + PS5_GC_UNIT - 1) & ~(PS5_GC_UNIT - 1); }
++#endif
++
+ #include "gcenv.base.h"
+ #include "gcenv.os.h"
+ #include "gcenv.ee.h"
+@@ -578,6 +591,20 @@ void GCToOSInterface::YieldThread(uint32_t switchCount)
+ static void* VirtualReserveInner(size_t size, size_t alignment, uint32_t flags, uint32_t hugePagesFlag, bool committing)
+ {
+     assert(!(flags & VirtualReserveFlags::WriteWatch) && "WriteWatch not supported on Unix");
++#ifdef __PROSPERO__
++    {
++        void* base = nullptr;
++        if (alignment < PS5_GC_UNIT)
++        {
++            alignment = PS5_GC_UNIT;
++        }
++        if (ps5_vrange_reserve(Ps5RoundUnit(size), nullptr, alignment, &base) != 0)
++        {
++            return NULL;
++        }
++        return base;
++    }
++#endif
+     if (alignment < OS_PAGE_SIZE)
+     {
+         alignment = OS_PAGE_SIZE;
+@@ -642,6 +669,9 @@ void* GCToOSInterface::VirtualReserve(size_t size, size_t alignment, uint32_t fl
+ //  true if it has succeeded, false if it has failed
+ bool GCToOSInterface::VirtualRelease(void* address, size_t size)
+ {
++#ifdef __PROSPERO__
++    return ps5_vrange_release(address, Ps5RoundUnit(size)) == 0;
++#endif
+     int ret = munmap(address, size);
+ 
+     return (ret == 0);
+@@ -656,6 +686,9 @@ bool GCToOSInterface::VirtualRelease(void* address, size_t size)
+ //  true if it has succeeded, false if it has failed
+ static bool VirtualCommitInner(void* address, size_t size, uint16_t node, bool newMemory)
+ {
++#ifdef __PROSPERO__
++    return ps5_vrange_commit(address, size, PROT_READ | PROT_WRITE) == 0;
++#endif
+ #ifndef TARGET_WASM
+     bool success = mprotect(address, size, PROT_WRITE | PROT_READ) == 0;
+ #else
+@@ -720,7 +753,7 @@ void* GCToOSInterface::VirtualReserveAndCommitLargePages(size_t size, uint16_t n
+ #endif
+ 
+     void* pRetVal = VirtualReserveInner(size, OS_PAGE_SIZE, 0, largePagesFlag, true);
+-    if (VirtualCommitInner(pRetVal, size, node, /* newMemory */ true))
++    if (pRetVal != nullptr && VirtualCommitInner(pRetVal, size, node, /* newMemory */ true))
+     {
+         return pRetVal;
+     }
+@@ -736,6 +769,9 @@ void* GCToOSInterface::VirtualReserveAndCommitLargePages(size_t size, uint16_t n
+ //  true if it has succeeded, false if it has failed
+ bool GCToOSInterface::VirtualDecommit(void* address, size_t size)
+ {
++#ifdef __PROSPERO__
++    return ps5_vrange_decommit(address, size) == 0;
++#endif
+     // TODO: This can fail, however the GC does not handle the failure gracefully
+     // Explicitly calling mmap instead of mprotect here makes it
+     // that much more clear to the operating system that we no
+@@ -768,6 +804,10 @@ bool GCToOSInterface::VirtualDecommit(void* address, size_t size)
+ //  true if it has succeeded, false if it has failed
+ bool GCToOSInterface::VirtualReset(void * address, size_t size, bool unlock)
+ {
++#ifdef __PROSPERO__
++    // The contents stop mattering but the memory stays committed: nothing to tell the system.
++    return true;
++#endif
+     int st = EINVAL;
+ 
+ #ifdef MADV_DONTDUMP
+diff --git a/src/coreclr/nativeaot/Runtime/Full/CMakeLists.txt b/src/coreclr/nativeaot/Runtime/Full/CMakeLists.txt
+index 821b4fe..053727f 100644
+--- a/src/coreclr/nativeaot/Runtime/Full/CMakeLists.txt
++++ b/src/coreclr/nativeaot/Runtime/Full/CMakeLists.txt
+@@ -71,6 +71,10 @@ else()
+     set(ASM_OFFSETS_CPP ${NATIVEAOT_RUNTIME_DIR}/unix/AsmOffsets.cpp)
+ endif()
+ 
++# PS5: the managed build that reads AsmOffsets.cs is not done here (CoreLib
++# comes from the ILCompiler package), and the payload SDK's compiler wrapper
++# appends its CRT objects, which "-x c++" would read as source.
++if(NOT MDK_PS5)
+ add_custom_command(
+     # The AsmOffsets.cs is consumed later by the managed build
+     TARGET Runtime.WorkstationGC
+@@ -78,6 +82,7 @@ add_custom_command(
+     COMMAND ${CMAKE_CXX_COMPILER} ${COMPILER_LANGUAGE} ${DEFINITIONS} ${PREPROCESSOR_FLAGS}
+             -I"${ARCH_SOURCES_DIR}" "${ASM_OFFSETS_CSPP}" >"${CMAKE_CURRENT_BINARY_DIR}/AsmOffsets.cs"
+ )
++endif()
+ 
+ add_custom_command(
+     COMMAND ${CMAKE_CXX_COMPILER} ${DEFINITIONS} ${PREPROCESSOR_FLAGS} -I"${NATIVEAOT_RUNTIME_DIR}" -I"${ARCH_SOURCES_DIR}" "${ASM_OFFSETS_CPP}" >"${CMAKE_CURRENT_BINARY_DIR}/AsmOffsets.inc"
+diff --git a/src/coreclr/nativeaot/Runtime/unix/HardwareExceptions.cpp b/src/coreclr/nativeaot/Runtime/unix/HardwareExceptions.cpp
+index 44a0b06..e506df0 100644
+--- a/src/coreclr/nativeaot/Runtime/unix/HardwareExceptions.cpp
++++ b/src/coreclr/nativeaot/Runtime/unix/HardwareExceptions.cpp
+@@ -12,6 +12,7 @@
+ #include "HardwareExceptions.h"
+ #include "UnixSignals.h"
+ #include "PalCreateDump.h"
++#include "Ps5CodeMirror.h"
+ 
+ #if defined(HOST_APPLE)
+ #include <mach/mach.h>
+@@ -66,7 +67,8 @@ static PHARDWARE_EXCEPTION_HANDLER g_hardwareExceptionHandler = NULL;
+ // 	void* context :     context containing the registers
+ // 	bool is8Bit :           true if the operand size is 8 bit
+ // 	bool hasOpSizePrefix :  true if the instruction has op size prefix (0x66)
+-uint64_t GetModRMOperandValue(uint8_t rex, uint8_t* ip, void* context, bool is8Bit, bool hasOpSizePrefix)
++// ipDelta: how far `ip` is from the instruction's real address (PS5: ip reads the code copy).
++uint64_t GetModRMOperandValue(uint8_t rex, uint8_t* ip, void* context, bool is8Bit, bool hasOpSizePrefix, intptr_t ipDelta = 0)
+ {
+     uint64_t result;
+     uint64_t resultReg;
+@@ -164,7 +166,7 @@ uint64_t GetModRMOperandValue(uint8_t rex, uint8_t* ip, void* context, bool is8B
+             // Check for RIP-relative addressing mode.
+             if ((mod == 0) && (rm == 5))
+             {
+-                result = (uint64_t)ip + sizeof(int32_t) + *(int32_t*)ip;
++                result = (uint64_t)ip - ipDelta + sizeof(int32_t) + *(int32_t*)ip;
+             }
+             else
+             {
+@@ -282,6 +284,18 @@ uint8_t SkipPrefixes(uint8_t **ip, bool* hasOpSizePrefix)
+ bool IsDivByZeroAnIntegerOverflow(void* context)
+ {
+     uint8_t * ip = (uint8_t*)GetPC(context);
++    intptr_t ipDelta = 0;
++#ifdef __PROSPERO__
++    // The code is execute-only: decode the copy (Ps5CodeMirror.h). Without
++    // one, report a division by zero (an overflow is the rarer case).
++    uint8_t* readable = Ps5ReadableCode(ip);
++    if (readable == nullptr)
++    {
++        return false;
++    }
++    ipDelta = (intptr_t)readable - (intptr_t)ip;
++    ip = readable;
++#endif
+     uint8_t rex = 0;
+     bool hasOpSizePrefix = false;
+ 
+@@ -302,7 +316,7 @@ bool IsDivByZeroAnIntegerOverflow(void* context)
+     if ((code == 0xF7 || code == 0xF6) && (regBits == 7 || regBits == 6))
+     {
+         bool is8Bit = (code == 0xF6);
+-        divisor = GetModRMOperandValue(rex, ip, context, is8Bit, hasOpSizePrefix);
++        divisor = GetModRMOperandValue(rex, ip, context, is8Bit, hasOpSizePrefix, ipDelta);
+     }
+     else
+     {
+diff --git a/src/coreclr/nativeaot/Runtime/unix/PalUnix.cpp b/src/coreclr/nativeaot/Runtime/unix/PalUnix.cpp
+index d06e58d..3d9f13e 100644
+--- a/src/coreclr/nativeaot/Runtime/unix/PalUnix.cpp
++++ b/src/coreclr/nativeaot/Runtime/unix/PalUnix.cpp
+@@ -857,10 +857,26 @@ bool PalStartEventPipeHelperThread(_In_ BackgroundCallback callback, _In_opt_ vo
+     return PalStartBackgroundWork(callback, pCallbackContext, UInt32_FALSE);
+ }
+ 
++#ifdef __PROSPERO__
++// PS5: the title is one image, and the platform's dladdr knows nothing (it
++// always fails). The patched linker layout gives the image's bounds; the
++// image base (the address of link address 0) is its module handle.
++extern "C" char __mdk_image_base[] __attribute__((visibility("hidden")));
++extern "C" char __mdk_image_end[] __attribute__((visibility("hidden")));
++#endif
++
+ HANDLE PalGetModuleHandleFromPointer(_In_ void* pointer)
+ {
+     HANDLE moduleHandle = NULL;
+ 
++#ifdef __PROSPERO__
++    if ((char*)pointer >= __mdk_image_base && (char*)pointer < __mdk_image_end)
++    {
++        moduleHandle = (HANDLE)__mdk_image_base;
++    }
++    return moduleHandle;
++#endif
++
+     // Emscripten's implementation of dladdr corrupts memory,
+     // but always returns 0 for the module handle, so just skip the call
+ #if !defined(HOST_WASM)
+@@ -1272,6 +1288,11 @@ int32_t PalGetModuleFileName(_Out_ const TCHAR** pModuleNameOut, HANDLE moduleBa
+     const TCHAR* wasmModuleName = "WebAssemblyModule";
+     *pModuleNameOut = wasmModuleName;
+     return strlen(wasmModuleName);
++#elif defined(__PROSPERO__)
++    // The title's executable, where the system mounts it (= /data/homebrew/<title id>/eboot.bin).
++    static const TCHAR ps5ModuleName[] = "/app0/eboot.bin";
++    *pModuleNameOut = ps5ModuleName;
++    return (int32_t)(sizeof(ps5ModuleName) - 1);
+ #else // HOST_WASM
+     Dl_info dl;
+     if (dladdr(moduleBase, &dl) == 0)
+diff --git a/src/coreclr/nativeaot/Runtime/unix/Ps5CodeMirror.h b/src/coreclr/nativeaot/Runtime/unix/Ps5CodeMirror.h
+new file mode 100644
+index 0000000..4301265
+--- /dev/null
++++ b/src/coreclr/nativeaot/Runtime/unix/Ps5CodeMirror.h
+@@ -0,0 +1,39 @@
++// MDK PS5: reading program code.
++//
++// The PS5 maps program code execute-only: a data read from it faults
++// (SYSTEM_XO_VIOLATION). The runtime decodes managed instructions in two
++// places (the faulting idiv in the SIGFPE handler, epilogues when it
++// interrupts a thread to suspend it for the GC), so the title's link
++// (ps5 tools/link-title.sh) puts an exact copy of the managed code
++// (__managedcode) in read-only data, at __mdk_codemirror. Code that decodes
++// instructions reads the copy.
++
++#pragma once
++
++#ifdef __PROSPERO__
++#include <stdint.h>
++
++extern "C" char __start___managedcode[] __attribute__((visibility("hidden")));
++extern "C" char __stop___managedcode[] __attribute__((visibility("hidden")));
++extern "C" char __mdk_codemirror[] __attribute__((visibility("hidden")));
++extern "C" char __mdk_codemirror_end[] __attribute__((visibility("hidden")));
++
++// The readable copy of the managed code at `code`, or nullptr when `code` is
++// not managed code (or the copy is missing: the copy is never shorter than
++// the code plus 64 bytes for decoders that read a little ahead).
++static inline uint8_t* Ps5ReadableCode(const void* code)
++{
++    uintptr_t address = (uintptr_t)code;
++    uintptr_t start = (uintptr_t)__start___managedcode;
++    uintptr_t end = (uintptr_t)__stop___managedcode;
++    if (address < start || address >= end)
++    {
++        return nullptr;
++    }
++    if ((uintptr_t)(__mdk_codemirror_end - __mdk_codemirror) < (end - start) + 64)
++    {
++        return nullptr;
++    }
++    return (uint8_t*)__mdk_codemirror + (address - start);
++}
++#endif
+diff --git a/src/coreclr/nativeaot/Runtime/unix/UnixNativeCodeManager.cpp b/src/coreclr/nativeaot/Runtime/unix/UnixNativeCodeManager.cpp
+index 266b56b..9aea3f4 100644
+--- a/src/coreclr/nativeaot/Runtime/unix/UnixNativeCodeManager.cpp
++++ b/src/coreclr/nativeaot/Runtime/unix/UnixNativeCodeManager.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include "NativeContext.h"
+ #include "UnwindHelpers.h"
++#include "Ps5CodeMirror.h"
+ 
+ #include "eventtracebase.h"
+ 
+@@ -718,6 +719,18 @@ int UnixNativeCodeManager::TrailingEpilogueInstructionsCount(MethodInfo * pMetho
+     // if we are in an epilogue, there will be at least one instruction left.
+     int trailingEpilogueInstructions = 1;
+     uint8_t* pNextByte = (uint8_t*)pvAddress;
++    intptr_t codeDelta = 0;
++#ifdef __PROSPERO__
++    // The code is execute-only: decode the copy (Ps5CodeMirror.h); branch
++    // targets are still computed in real addresses. Without a copy the
++    // answer is "unknown" (not unwindable now; the suspension retries).
++    pNextByte = Ps5ReadableCode(pvAddress);
++    if (pNextByte == nullptr)
++    {
++        return -1;
++    }
++    codeDelta = (intptr_t)pNextByte - (intptr_t)pvAddress;
++#endif
+ 
+     //
+     // Check for any number of:
+@@ -771,7 +784,7 @@ int UnixNativeCodeManager::TrailingEpilogueInstructionsCount(MethodInfo * pMetho
+         // or outside of this routine is logically a call to another function.
+         //
+ 
+-        size_t branchTarget = (size_t)pNextByte;
++        size_t branchTarget = (size_t)pNextByte - codeDelta;
+         if (pNextByte[0] == JMP_IMM8_OP)
+         {
+             branchTarget += 2 + (int8_t)pNextByte[1];
+diff --git a/src/coreclr/nativeaot/Runtime/unix/unixasmmacrosamd64.inc b/src/coreclr/nativeaot/Runtime/unix/unixasmmacrosamd64.inc
+index 5e491a4..8eaa550 100644
+--- a/src/coreclr/nativeaot/Runtime/unix/unixasmmacrosamd64.inc
++++ b/src/coreclr/nativeaot/Runtime/unix/unixasmmacrosamd64.inc
+@@ -38,7 +38,9 @@ C_FUNC(\Name):
+ #if defined(__APPLE__)
+         .text
+ #else
++#if !defined(__PROSPERO__)
+         .global C_FUNC(_\Name)
++#endif
+         .type \Name, %function
+ #endif
+         .p2align 4
+diff --git a/src/native/minipal/thread.h b/src/native/minipal/thread.h
+index b5532c3..443efc4 100644
+--- a/src/native/minipal/thread.h
++++ b/src/native/minipal/thread.h
+@@ -132,6 +132,10 @@ static inline int minipal_set_thread_name(pthread_t thread, const char* name)
+     return pthread_setname_np(threadName);
+ #elif defined(__HAIKU__)
+     return rename_thread(get_pthread_thread_id(thread), threadName);
++#elif defined(__PROSPERO__)
++    // PS5: FreeBSD's older pthread_set_name_np (returns nothing).
++    pthread_set_name_np(thread, threadName);
++    return 0;
+ #else
+     return pthread_setname_np(thread, threadName);
+ #endif
